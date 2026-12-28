@@ -36,7 +36,8 @@ h2{font-size:18px;margin:0}
 .photos{display:grid;grid-template-columns:repeat(1,minmax(0,1fr));gap:12px;margin-bottom:12px}
 .photo{position:relative;aspect-ratio:1;border-radius:16px;overflow:hidden;background:#1f2329}
 .photo img{width:100%;height:100%;object-fit:cover;display:block;cursor:zoom-in}
-.photo .time{position:absolute;bottom:8px;left:8px;background:#000a;color:#fff;border-radius:8px;padding:2px 8px;font-size:11px}
+.photo .time{position:absolute;bottom:8px;left:8px;border:0;background:#000a;color:#fff;border-radius:8px;padding:3px 9px;font-size:11px;line-height:1.3}
+.photo .time:hover{background:#000d}
 .photo .remove{position:absolute;right:8px;top:8px;border:0;border-radius:50%;background:#000a;color:#fff;width:28px;height:28px}
 .note{margin-top:4px;background:#17191d;border:1px solid var(--line);border-radius:12px;padding:10px 12px;width:100%;color:var(--text);resize:vertical;min-height:64px}
 .comments{margin-top:14px;border-top:1px solid var(--line);padding-top:13px}
@@ -81,7 +82,7 @@ h2{font-size:18px;margin:0}
     <button id="next" type="button" aria-label="後一天">›</button>
   </div>
   <div id="meals"></div>
-  <div class="rolehint">Phase 2：本機快取已升級為 IndexedDB（支援大容量照片），仍可隨時同步至 Google Drive。</div>
+  <div class="rolehint">Phase 2：點照片左下角時間可手動修改 HH:mm；本機使用 IndexedDB，可隨時同步至 Google Drive。</div>
 </main>
 
 <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="放大檢視照片">
@@ -166,11 +167,18 @@ async function idbSet(k,val){
   });
 }
 
+function cleanPhotoTime(t){
+  if(typeof t==="string"&&t.trim()&&t.trim()!=="[object Object]")return t.trim();
+  if(t&&typeof t==="object"&&typeof t.label==="string")return t.label;
+  return "";
+}
+
 function normalizeData(obj){
   const safe=(obj&&typeof obj==="object")?obj:{};
   for(const [id] of MEALS){
     if(!safe[id])safe[id]={photos:[],note:"",comments:[]};
     if(!Array.isArray(safe[id].photos))safe[id].photos=[];
+    safe[id].photos=safe[id].photos.map(p=>({...p,time:cleanPhotoTime(p?.time)}));
     if(!Array.isArray(safe[id].comments))safe[id].comments=[];
   }
   return safe;
@@ -200,7 +208,7 @@ async function save(){
   try{
     await idbSet(key(),data);
   }catch{
-    setStatus("本機 IndexedDB 寫入失敗，請確認瀏覽器是否允許儲存空間或改用同步至 Drive");
+    setStatus("本機 IndexedDB 寫入失敗，請確認瀏覽器是否允許儲存空間");
   }
 }
 
@@ -283,7 +291,10 @@ function render(){
   document.querySelector("#meals").innerHTML=MEALS.map(([id,zh,en])=>{
     const m=data[id];
     const photosBlock=m.photos.length
-      ? `<div class="photos">${m.photos.map((p,i)=>`<div class="photo"><img src="${p.src}" alt="餐點照片" data-zoom="${i}"><span class="time">${esc(p.time)}</span><button class="remove" type="button" data-remove="${i}">×</button></div>`).join("")}</div>`
+      ? `<div class="photos">${m.photos.map((p,i)=>{
+          const t=cleanPhotoTime(p.time);
+          return `<div class="photo"><img src="${p.src}" alt="餐點照片" data-zoom="${i}"><button class="time" type="button" data-edit-time="${i}" title="點擊修改照片時間">${esc(t||"設定時間")}</button><button class="remove" type="button" data-remove="${i}">×</button></div>`;
+        }).join("")}</div>`
       : "";
     const countText=m.photos.length?`<span class="count">${m.photos.length} 張</span>`:"";
     const comments=m.comments.length?m.comments.map(c=>{
@@ -498,13 +509,15 @@ mealsEl.addEventListener("change",async e=>{
     const files=[...e.target.files].filter(f=>f.type.startsWith("image/"));
     if(!files.length)return;
     setStatus(`正在處理 ${files.length} 張照片…`);
+    let lastSource="";
     for(const f of files){
-      const photoTime=await getPhotoTimeLabel(f);
+      const {label:photoTime,source}=await getPhotoTimeLabel(f);
+      lastSource=source;
       const src=await compressPhoto(f);
       data[id].photos.push({src,time:photoTime});
     }
     await save();render();
-    setStatus(`已加入 ${files.length} 張照片（記得按「同步到 Drive」）`);
+    setStatus(`已加入 ${files.length} 張照片（來源：${lastSource}，點時間可手動改）`);
   }
 });
 mealsEl.addEventListener("input",e=>{
@@ -519,7 +532,23 @@ mealsEl.addEventListener("click",async e=>{
     return;
   }
   const b=e.target.closest("button");if(!b)return;
-  if(b.dataset.remove!==undefined){data[id].photos.splice(+b.dataset.remove,1);await save();render()}
+  if(b.dataset.editTime!==undefined){
+    const idx=+b.dataset.editTime;
+    const p=data[id].photos[idx];
+    if(!p)return;
+    const current=cleanPhotoTime(p.time)||stamp();
+    const input=prompt("輸入照片時間（例如 08:30 或 12:15）：",current);
+    if(input===null)return;
+    const trimmed=input.trim();
+    if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(trimmed)){
+      alert("時間格式請用 24 小時制 HH:mm，例如 08:30");
+      return;
+    }
+    p.time=trimmed;
+    await save();render();
+    setStatus(`已更新照片時間為 ${trimmed}（記得按「同步到 Drive」）`);
+  }
+  else if(b.dataset.remove!==undefined){data[id].photos.splice(+b.dataset.remove,1);await save();render()}
   else if(b.dataset.like){const c=data[id].comments.find(x=>x.id===b.dataset.like);if(c){c.likes=(c.likes||0)+1;await save();render()}}
   else if(b.dataset.toggle){collapsed.has(b.dataset.toggle)?collapsed.delete(b.dataset.toggle):collapsed.add(b.dataset.toggle);render()}
   else if(b.dataset.reply){const c=data[id].comments.find(x=>x.id===b.dataset.reply);const t=prompt(`回覆 ${c.role}：`);if(t&&t.trim()){c.replies=c.replies||[];c.replies.push({role:"ME",text:t.trim(),time:stamp()});collapsed.delete(c.id);await save();render()}}
