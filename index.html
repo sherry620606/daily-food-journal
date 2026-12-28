@@ -21,15 +21,18 @@ header{display:flex;justify-content:space-between;align-items:flex-start;margin-
 .datebar input{background:transparent;color:var(--text);border:0;font-weight:650;font-size:16px;text-align:center}
 h2{font-size:18px;margin:0}
 .meal{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:16px;margin:14px 0}
-.mealhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:13px}
+.mealhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:10px}
+.mealtools{display:flex;align-items:center;gap:10px}
 .count{font-size:12px;color:var(--muted)}
-.photos{display:grid;grid-template-columns:repeat(1,minmax(0,1fr));gap:12px}
+.addicon{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:10px;border:1px solid var(--line);background:#22262c;color:var(--accent);cursor:pointer;transition:background .15s}
+.addicon:hover,.addicon:active{background:var(--panel2)}
+.addicon svg{width:17px;height:17px}
+.photos{display:grid;grid-template-columns:repeat(1,minmax(0,1fr));gap:12px;margin-bottom:12px}
 .photo{position:relative;aspect-ratio:1;border-radius:16px;overflow:hidden;background:#1f2329}
 .photo img{width:100%;height:100%;object-fit:cover;display:block}
 .photo .time{position:absolute;bottom:8px;left:8px;background:#000a;color:#fff;border-radius:8px;padding:2px 8px;font-size:11px}
 .photo .remove{position:absolute;right:8px;top:8px;border:0;border-radius:50%;background:#000a;color:#fff;width:28px;height:28px}
-.addphoto{aspect-ratio:1;border:1px dashed #6b727e;border-radius:16px;background:#22262c;color:var(--accent);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:13px}
-.note{margin-top:13px;background:#17191d;border:1px solid var(--line);border-radius:12px;padding:10px 12px;width:100%;color:var(--text);resize:vertical;min-height:64px}
+.note{margin-top:4px;background:#17191d;border:1px solid var(--line);border-radius:12px;padding:10px 12px;width:100%;color:var(--text);resize:vertical;min-height:64px}
 .comments{margin-top:14px;border-top:1px solid var(--line);padding-top:13px}
 .commenttitle{font-weight:650;margin-bottom:10px;color:var(--accent)}
 .comment{margin:12px 0}.commentline{display:flex;gap:7px;flex-wrap:wrap}.who{font-weight:750;color:var(--accent)}
@@ -70,6 +73,7 @@ const key=()=>"myfood-v1-"+dateInput.value;
 let data={};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const stamp=()=>new Date().toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit",hour12:false});
+const camIcon=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
 function load(){
   try{data=JSON.parse(localStorage.getItem(key()))||{}}catch{data={}}
   for(const [id] of MEALS){
@@ -83,7 +87,10 @@ function save(){try{localStorage.setItem(key(),JSON.stringify(data))}catch{alert
 function render(){
   document.querySelector("#meals").innerHTML=MEALS.map(([id,zh,en])=>{
     const m=data[id];
-    const photos=m.photos.map((p,i)=>`<div class="photo"><img src="${p.src}" alt="餐點照片"><span class="time">${esc(p.time)}</span><button class="remove" type="button" data-remove="${i}">×</button></div>`).join("");
+    const photosBlock=m.photos.length
+      ? `<div class="photos">${m.photos.map((p,i)=>`<div class="photo"><img src="${p.src}" alt="餐點照片"><span class="time">${esc(p.time)}</span><button class="remove" type="button" data-remove="${i}">×</button></div>`).join("")}</div>`
+      : "";
+    const countText=m.photos.length?`<span class="count">${m.photos.length} 張</span>`:"";
     const comments=m.comments.length?m.comments.map(c=>{
       const rs=c.replies||[];
       const isCol=collapsed.has(c.id);
@@ -91,7 +98,7 @@ function render(){
       const rHtml=rs.length&&!isCol?`<div class="replylist">${rs.map(r=>`<div class="commentline"><span class="who">${esc(r.role)}</span><span>回覆 ${esc(c.role)}：${esc(r.text)}</span></div>`).join("")}</div>`:"";
       return `<div class="comment"><div class="commentline"><span class="who">${esc(c.role)}</span><span>${esc(c.text)}</span></div><div class="meta"><span>${esc(c.time)}</span><button type="button" data-reply="${c.id}">回覆</button><button type="button" data-like="${c.id}">♡ ${c.likes||0}</button>${toggle}</div>${rHtml}</div>`;
     }).join(""):`<div class="empty">還沒有留言，來分享第一句吧。</div>`;
-    return `<section class="meal" data-meal="${id}"><div class="mealhead"><h2>${zh} <span style="color:var(--muted);font-size:11px">${en}</span></h2><span class="count">${m.photos.length} 張照片</span></div><div class="photos">${photos}<label class="addphoto"><b>＋</b>新增照片<input type="file" accept="image/*" multiple hidden data-upload></label></div><textarea class="note" data-note placeholder="寫下這餐吃了什麼……">${esc(m.note||"")}</textarea><div class="comments"><div class="commenttitle">Comments</div>${comments}<form class="composer" data-compose><input name="message" placeholder="新增留言……" maxlength="500" required><button type="submit">發佈</button></form></div></section>`;
+    return `<section class="meal" data-meal="${id}"><div class="mealhead"><h2>${zh} <span style="color:var(--muted);font-size:11px">${en}</span></h2><div class="mealtools">${countText}<label class="addicon" title="新增照片" aria-label="新增${zh}照片">${camIcon}<input type="file" accept="image/*" multiple hidden data-upload></label></div></div>${photosBlock}<textarea class="note" data-note placeholder="寫下這餐吃了什麼……">${esc(m.note||"")}</textarea><div class="comments"><div class="commenttitle">Comments</div>${comments}<form class="composer" data-compose><input name="message" placeholder="新增留言……" maxlength="500" required><button type="submit">發佈</button></form></div></section>`;
   }).join("");
 }
 const mealsEl=document.querySelector("#meals");
