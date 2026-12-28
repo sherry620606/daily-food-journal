@@ -35,7 +35,7 @@ h2{font-size:18px;margin:0}
 .addicon svg{width:17px;height:17px}
 .photos{display:grid;grid-template-columns:repeat(1,minmax(0,1fr));gap:12px;margin-bottom:12px}
 .photo{position:relative;aspect-ratio:1;border-radius:16px;overflow:hidden;background:#1f2329}
-.photo img{width:100%;height:100%;object-fit:cover;display:block}
+.photo img{width:100%;height:100%;object-fit:cover;display:block;cursor:zoom-in}
 .photo .time{position:absolute;bottom:8px;left:8px;background:#000a;color:#fff;border-radius:8px;padding:2px 8px;font-size:11px}
 .photo .remove{position:absolute;right:8px;top:8px;border:0;border-radius:50%;background:#000a;color:#fff;width:28px;height:28px}
 .note{margin-top:4px;background:#17191d;border:1px solid var(--line);border-radius:12px;padding:10px 12px;width:100%;color:var(--text);resize:vertical;min-height:64px}
@@ -49,6 +49,9 @@ h2{font-size:18px;margin:0}
 .composer input{min-width:0;flex:1;background:var(--panel2);border:1px solid var(--line);border-radius:22px;padding:10px 14px;color:var(--text)}
 .composer button{border:0;border-radius:22px;background:var(--accent);color:#17191d;padding:9px 16px;font-weight:700}
 .empty,.rolehint{color:var(--muted);font-size:12px;margin-top:8px}
+.lightbox{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center;padding:20px;z-index:50}
+.lightbox.open{display:flex}
+.lightbox img{max-width:100%;max-height:90vh;border-radius:16px;box-shadow:0 12px 40px #000}
 @media(min-width:650px){.app{padding-top:32px}.meal{padding:20px}.photos{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -78,13 +81,19 @@ h2{font-size:18px;margin:0}
     <button id="next" type="button" aria-label="後一天">›</button>
   </div>
   <div id="meals"></div>
-  <div class="rolehint">Phase 2 測試版：可先存本機，登入後將當日紀錄同步至你的 Google Drive（DAILY_FOOD_JOURNAL）。</div>
+  <div class="rolehint">Phase 2 測試版：照片會先讀取拍攝時間再自動壓縮（最長邊 1280px），同步至你的 Google Drive。</div>
 </main>
+
+<div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="放大檢視照片">
+  <img id="lightboxImg" alt="放大餐點照片">
+</div>
 
 <script>
 const GOOGLE_CLIENT_ID = "425006598163-klob8i0rjetdnn9na0hvesv42cvd2cf9.apps.googleusercontent.com";
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const DRIVE_FOLDER_NAME = "DAILY_FOOD_JOURNAL";
+const MAX_PHOTO_EDGE = 1280;
+const PHOTO_JPEG_QUALITY = 0.82;
 
 const MEALS=[["breakfast","早餐","BREAKFAST"],["lunch","午餐","LUNCH"],["dinner","晚餐","DINNER"],["snacks","零食／飲料","SNACKS & DRINKS"]];
 const collapsed=new Set();
@@ -101,9 +110,11 @@ const authBtn=document.querySelector("#authBtn");
 const pullBtn=document.querySelector("#pullBtn");
 const pushBtn=document.querySelector("#pushBtn");
 const syncStatus=document.querySelector("#syncStatus");
+const lightbox=document.querySelector("#lightbox");
+const lightboxImg=document.querySelector("#lightboxImg");
 
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const stamp=()=>new Date().toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit",hour12:false});
+const stamp=(d=new Date())=>d.toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit",hour12:false});
 const camIcon=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
 
 function setStatus(msg){syncStatus.textContent=msg}
@@ -112,6 +123,81 @@ function updateAuthUI(){
   authBtn.textContent=signedIn?"切換／登出":"Google 登入";
   pullBtn.disabled=!signedIn;
   pushBtn.disabled=!signedIn;
+}
+
+function getAscii(view, offset, length){
+  let out="";
+  for(let i=0;i<length;i++)out+=String.fromCharCode(view.getUint8(offset+i));
+  return out;
+}
+
+function readExifDateTime(buffer){
+  const view=new DataView(buffer);
+  if(view.byteLength<4||view.getUint16(0,false)!==0xFFD8)return null;
+  let offset=2;
+  while(offset+4<view.byteLength){
+    const marker=view.getUint16(offset,false);
+    offset+=2;
+    if(marker===0xFFE1){
+      const size=view.getUint16(offset,false);
+      if(offset+size>view.byteLength)return null;
+      const exifStart=offset+2;
+      if(getAscii(view,exifStart,6)!=="Exif\0\0")return null;
+      const tiff=exifStart+6;
+      const little=view.getUint16(tiff,false)===0x4949;
+      if(view.getUint16(tiff+2,little)!==0x002A)return null;
+      const ifd0=tiff+view.getUint32(tiff+4,little);
+      const findTag=(dirOffset,target)=>{
+        if(dirOffset+2>view.byteLength)return null;
+        const count=view.getUint16(dirOffset,little);
+        for(let i=0;i<count;i++){
+          const entry=dirOffset+2+i*12;
+          if(entry+12>view.byteLength)return null;
+          if(view.getUint16(entry,little)===target)return entry;
+        }
+        return null;
+      };
+      const readDateStr=entry=>{
+        if(!entry)return null;
+        const len=view.getUint32(entry+4,little);
+        const valOff=tiff+view.getUint32(entry+8,little);
+        if(len<19||valOff+19>view.byteLength)return null;
+        const raw=getAscii(view,valOff,19);
+        const m=raw.match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/);
+        if(!m)return null;
+        const dt=new Date(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+m[6]);
+        return isNaN(dt.getTime())?null:dt;
+      };
+      const exifIfdEntry=findTag(ifd0,0x8769);
+      if(exifIfdEntry){
+        const exifIfd=tiff+view.getUint32(exifIfdEntry+8,little);
+        const dtOrig=readDateStr(findTag(exifIfd,0x9003))||readDateStr(findTag(exifIfd,0x9004));
+        if(dtOrig)return dtOrig;
+      }
+      return readDateStr(findTag(ifd0,0x0132));
+    }else if((marker&0xFF00)!==0xFF00){
+      break;
+    }else{
+      offset+=view.getUint16(offset,false);
+    }
+  }
+  return null;
+}
+
+async function getPhotoTimeLabel(file){
+  try{
+    if(file.type==="image/jpeg"||/\.jpe?g$/i.test(file.name||"")){
+      const slice=file.slice(0,131072);
+      const buf=await slice.arrayBuffer();
+      const dt=readExifDateTime(buf);
+      if(dt)return stamp(dt);
+    }
+  }catch{}
+  if(file.lastModified){
+    const dt=new Date(file.lastModified);
+    if(!isNaN(dt.getTime()))return stamp(dt);
+  }
+  return stamp();
 }
 
 function load(){
@@ -129,7 +215,7 @@ function render(){
   document.querySelector("#meals").innerHTML=MEALS.map(([id,zh,en])=>{
     const m=data[id];
     const photosBlock=m.photos.length
-      ? `<div class="photos">${m.photos.map((p,i)=>`<div class="photo"><img src="${p.src}" alt="餐點照片"><span class="time">${esc(p.time)}</span><button class="remove" type="button" data-remove="${i}">×</button></div>`).join("")}</div>`
+      ? `<div class="photos">${m.photos.map((p,i)=>`<div class="photo"><img src="${p.src}" alt="餐點照片" data-zoom="${i}"><span class="time">${esc(p.time)}</span><button class="remove" type="button" data-remove="${i}">×</button></div>`).join("")}</div>`
       : "";
     const countText=m.photos.length?`<span class="count">${m.photos.length} 張</span>`:"";
     const comments=m.comments.length?m.comments.map(c=>{
@@ -141,6 +227,37 @@ function render(){
     }).join(""):`<div class="empty">還沒有留言，來分享第一句吧。</div>`;
     return `<section class="meal" data-meal="${id}"><div class="mealhead"><h2>${zh} <span style="color:var(--muted);font-size:11px">${en}</span></h2><div class="mealtools">${countText}<label class="addicon" title="新增照片" aria-label="新增${zh}照片">${camIcon}<input type="file" accept="image/*" multiple hidden data-upload></label></div></div>${photosBlock}<textarea class="note" data-note placeholder="寫下這餐吃了什麼……">${esc(m.note||"")}</textarea><div class="comments"><div class="commenttitle">Comments</div>${comments}<form class="composer" data-compose><input name="message" placeholder="新增留言……" maxlength="500" required><button type="submit">發佈</button></form></div></section>`;
   }).join("");
+}
+
+async function compressPhoto(file){
+  const dataUrl=await new Promise((res,rej)=>{
+    const r=new FileReader();
+    r.onload=()=>res(r.result);
+    r.onerror=rej;
+    r.readAsDataURL(file);
+  });
+  const img=await new Promise((res,rej)=>{
+    const el=new Image();
+    el.onload=()=>res(el);
+    el.onerror=rej;
+    el.src=dataUrl;
+  });
+  const width=img.naturalWidth||img.width;
+  const height=img.naturalHeight||img.height;
+  if(!width||!height)return dataUrl;
+
+  const scale=Math.min(1, MAX_PHOTO_EDGE / Math.max(width, height));
+  const targetW=Math.max(1, Math.round(width * scale));
+  const targetH=Math.max(1, Math.round(height * scale));
+
+  const canvas=document.createElement("canvas");
+  canvas.width=targetW;
+  canvas.height=targetH;
+  const ctx=canvas.getContext("2d");
+  ctx.drawImage(img, 0, 0, targetW, targetH);
+
+  const compressed=canvas.toDataURL("image/jpeg", PHOTO_JPEG_QUALITY);
+  return compressed.length < dataUrl.length ? compressed : dataUrl;
 }
 
 function initTokenClient(){
@@ -306,16 +423,25 @@ async function pullFromDrive(silentIfMissing=false){
 pullBtn.addEventListener("click",()=>pullFromDrive(false));
 pushBtn.addEventListener("click",pushToDrive);
 
+lightbox.addEventListener("click",()=>{
+  lightbox.classList.remove("open");
+  lightboxImg.removeAttribute("src");
+});
+
 const mealsEl=document.querySelector("#meals");
 mealsEl.addEventListener("change",async e=>{
   const s=e.target.closest(".meal");if(!s)return;const id=s.dataset.meal;
   if(e.target.matches("[data-upload]")){
-    for(const f of e.target.files){
-      if(!f.type.startsWith("image/"))continue;
-      const src=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(f)});
-      data[id].photos.push({src,time:stamp()});
+    const files=[...e.target.files].filter(f=>f.type.startsWith("image/"));
+    if(!files.length)return;
+    setStatus(`正在處理 ${files.length} 張照片…`);
+    for(const f of files){
+      const photoTime=await getPhotoTimeLabel(f);
+      const src=await compressPhoto(f);
+      data[id].photos.push({src,time:photoTime});
     }
     save();render();
+    setStatus(`已加入 ${files.length} 張照片（記得按「同步到 Drive」）`);
   }
 });
 mealsEl.addEventListener("input",e=>{
@@ -323,6 +449,12 @@ mealsEl.addEventListener("input",e=>{
 });
 mealsEl.addEventListener("click",e=>{
   const s=e.target.closest(".meal");if(!s)return;const id=s.dataset.meal;
+  const zoomImg=e.target.closest("img[data-zoom]");
+  if(zoomImg){
+    const p=data[id].photos[+zoomImg.dataset.zoom];
+    if(p){lightboxImg.src=p.src;lightbox.classList.add("open")}
+    return;
+  }
   const b=e.target.closest("button");if(!b)return;
   if(b.dataset.remove!==undefined){data[id].photos.splice(+b.dataset.remove,1);save();render()}
   else if(b.dataset.like){const c=data[id].comments.find(x=>x.id===b.dataset.like);if(c){c.likes=(c.likes||0)+1;save();render()}}
