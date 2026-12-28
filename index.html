@@ -11,11 +11,17 @@
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 button,input,textarea{font:inherit}button{cursor:pointer}
 .app{max-width:760px;margin:auto;padding:22px 18px 96px}
-header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;gap:12px}
+header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;gap:12px}
 .brand{font-size:20px;font-weight:750;letter-spacing:.9px}
 .signature{display:block;margin-top:6px;width:min(100%,360px);padding:3px 0;background:transparent;border:0;border-bottom:1px solid transparent;color:var(--muted);font-size:13px;outline:none}
 .signature::placeholder{color:var(--muted);opacity:1}
-.sub{font-size:10px;letter-spacing:2px;color:var(--muted);padding-top:4px}
+.sub{font-size:10px;letter-spacing:2px;color:var(--muted);padding-top:4px;text-align:right}
+.syncbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:10px 14px;margin-bottom:16px}
+.syncstatus{font-size:12px;color:var(--muted);min-width:0;flex:1}
+.syncactions{display:flex;gap:8px;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:12px;padding:6px 12px;font-size:12px;font-weight:650}
+.btn.primary{background:var(--accent);color:#17191d;border-color:transparent}
+.btn:disabled{opacity:.5;cursor:not-allowed}
 .datebar{display:flex;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:12px 14px;margin-bottom:20px}
 .datebar button{background:transparent;border:0;color:var(--accent);font-size:24px;padding:2px 10px}
 .datebar input{background:transparent;color:var(--text);border:0;font-weight:650;font-size:16px;text-align:center}
@@ -45,6 +51,7 @@ h2{font-size:18px;margin:0}
 .empty,.rolehint{color:var(--muted);font-size:12px;margin-top:8px}
 @media(min-width:650px){.app{padding-top:32px}.meal{padding:20px}.photos{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
 <main class="app">
@@ -55,15 +62,30 @@ h2{font-size:18px;margin:0}
     </div>
     <div class="sub">PRIVATE SPACE</div>
   </header>
+
+  <section class="syncbar" aria-label="Google Drive 同步列">
+    <div id="syncStatus" class="syncstatus">本機模式（localStorage）｜尚未登入 Google Drive</div>
+    <div class="syncactions">
+      <button id="authBtn" class="btn primary" type="button">Google 登入</button>
+      <button id="pullBtn" class="btn" type="button" disabled>從 Drive 讀取</button>
+      <button id="pushBtn" class="btn" type="button" disabled>同步到 Drive</button>
+    </div>
+  </section>
+
   <div class="datebar">
     <button id="prev" type="button" aria-label="前一天">‹</button>
     <input id="date" type="date">
     <button id="next" type="button" aria-label="後一天">›</button>
   </div>
   <div id="meals"></div>
-  <div class="rolehint">Phase 1 測試版：資料保存在目前瀏覽器（localStorage）。</div>
+  <div class="rolehint">Phase 2 測試版：可先存本機，登入後將當日紀錄同步至你的 Google Drive（DAILY_FOOD_JOURNAL）。</div>
 </main>
+
 <script>
+const GOOGLE_CLIENT_ID = "425006598163-klob8iorjetdnn9na0hvesv42cvd2cf9.apps.googleusercontent.com";
+const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const DRIVE_FOLDER_NAME = "DAILY_FOOD_JOURNAL";
+
 const MEALS=[["breakfast","早餐","BREAKFAST"],["lunch","午餐","LUNCH"],["dinner","晚餐","DINNER"],["snacks","零食／飲料","SNACKS & DRINKS"]];
 const collapsed=new Set();
 const dateInput=document.querySelector("#date");
@@ -71,9 +93,27 @@ const now=new Date();now.setMinutes(now.getMinutes()-now.getTimezoneOffset());
 dateInput.value=now.toISOString().slice(0,10);
 const key=()=>"myfood-v1-"+dateInput.value;
 let data={};
+let accessToken="";
+let folderIdCache="";
+let tokenClient=null;
+
+const authBtn=document.querySelector("#authBtn");
+const pullBtn=document.querySelector("#pullBtn");
+const pushBtn=document.querySelector("#pushBtn");
+const syncStatus=document.querySelector("#syncStatus");
+
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const stamp=()=>new Date().toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit",hour12:false});
 const camIcon=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
+
+function setStatus(msg){syncStatus.textContent=msg}
+function updateAuthUI(){
+  const signedIn=Boolean(accessToken);
+  authBtn.textContent=signedIn?"切換／登出":"Google 登入";
+  pullBtn.disabled=!signedIn;
+  pushBtn.disabled=!signedIn;
+}
+
 function load(){
   try{data=JSON.parse(localStorage.getItem(key()))||{}}catch{data={}}
   for(const [id] of MEALS){
@@ -84,6 +124,7 @@ function load(){
   render();
 }
 function save(){try{localStorage.setItem(key(),JSON.stringify(data))}catch{alert("本機空間已滿，請刪除部分舊照片")}}
+
 function render(){
   document.querySelector("#meals").innerHTML=MEALS.map(([id,zh,en])=>{
     const m=data[id];
@@ -101,6 +142,170 @@ function render(){
     return `<section class="meal" data-meal="${id}"><div class="mealhead"><h2>${zh} <span style="color:var(--muted);font-size:11px">${en}</span></h2><div class="mealtools">${countText}<label class="addicon" title="新增照片" aria-label="新增${zh}照片">${camIcon}<input type="file" accept="image/*" multiple hidden data-upload></label></div></div>${photosBlock}<textarea class="note" data-note placeholder="寫下這餐吃了什麼……">${esc(m.note||"")}</textarea><div class="comments"><div class="commenttitle">Comments</div>${comments}<form class="composer" data-compose><input name="message" placeholder="新增留言……" maxlength="500" required><button type="submit">發佈</button></form></div></section>`;
   }).join("");
 }
+
+function initTokenClient(){
+  if(!window.google?.accounts?.oauth2)return false;
+  if(!tokenClient){
+    tokenClient=window.google.accounts.oauth2.initTokenClient({
+      client_id:GOOGLE_CLIENT_ID,
+      scope:DRIVE_SCOPE,
+      callback:(resp)=>{
+        if(resp.error){
+          setStatus("登入失敗：" + (resp.error_description || resp.error));
+          return;
+        }
+        accessToken=resp.access_token;
+        folderIdCache="";
+        updateAuthUI();
+        setStatus("已連線 Google Drive（可讀取或同步當日紀錄）");
+        pullFromDrive(true);
+      }
+    });
+  }
+  return true;
+}
+
+authBtn.addEventListener("click",()=>{
+  if(accessToken){
+    if(window.google?.accounts?.oauth2?.revoke){
+      window.google.accounts.oauth2.revoke(accessToken,()=>{});
+    }
+    accessToken="";
+    folderIdCache="";
+    updateAuthUI();
+    setStatus("已登出 Drive（仍保留本機 localStorage）");
+    return;
+  }
+  if(!initTokenClient()){
+    setStatus("Google 登入元件載入中，請稍後再試一次");
+    return;
+  }
+  tokenClient.requestAccessToken({prompt:"consent"});
+});
+
+async function driveFetch(url, options={}){
+  const res=await fetch(url,{
+    ...options,
+    headers:{
+      Authorization:"Bearer " + accessToken,
+      ...(options.headers||{})
+    }
+  });
+  if(res.status===401){
+    accessToken="";
+    updateAuthUI();
+    throw new Error("登入憑證已過期，請重新點選 Google 登入");
+  }
+  if(!res.ok){
+    const txt=await res.text();
+    throw new Error(`Drive API 錯誤 (${res.status})：${txt.slice(0,140)}`);
+  }
+  return res;
+}
+
+async function ensureFolderId(){
+  if(folderIdCache)return folderIdCache;
+  const q=encodeURIComponent(`name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+  const listRes=await driveFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`);
+  const listJson=await listRes.json();
+  if(listJson.files?.length){
+    folderIdCache=listJson.files[0].id;
+    return folderIdCache;
+  }
+  const createRes=await driveFetch("https://www.googleapis.com/drive/v3/files",{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({name:DRIVE_FOLDER_NAME,mimeType:"application/vnd.google-apps.folder"})
+  });
+  const createJson=await createRes.json();
+  folderIdCache=createJson.id;
+  return folderIdCache;
+}
+
+async function findDayFileId(folderId, fileName){
+  const q=encodeURIComponent(`name='${fileName}' and '${folderId}' in parents and trashed=false`);
+  const res=await driveFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime)`);
+  const json=await res.json();
+  return json.files?.[0]?.id || "";
+}
+
+async function pushToDrive(){
+  if(!accessToken)return;
+  pushBtn.disabled=true;
+  setStatus("正在同步到 Google Drive…");
+  try{
+    const folderId=await ensureFolderId();
+    const fileName=`myfood-${dateInput.value}.json`;
+    const fileId=await findDayFileId(folderId, fileName);
+    const payload=JSON.stringify({
+      date:dateInput.value,
+      signature:sig.value||"",
+      updatedAt:new Date().toISOString(),
+      meals:data
+    });
+    if(fileId){
+      await driveFetch(`https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`,{
+        method:"PATCH",
+        headers:{"Content-Type":"application/json"},
+        body:payload
+      });
+    }else{
+      const boundary="dfj_boundary_" + Date.now();
+      const metadata=JSON.stringify({name:fileName,parents:[folderId],mimeType:"application/json"});
+      const body=`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${payload}\r\n--${boundary}--`;
+      await driveFetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",{
+        method:"POST",
+        headers:{"Content-Type":`multipart/related; boundary=${boundary}`},
+        body
+      });
+    }
+    setStatus(`已同步 ${fileName} 至 Drive（${stamp()}）`);
+  }catch(err){
+    setStatus(err.message || "同步失敗");
+  }finally{
+    updateAuthUI();
+  }
+}
+
+async function pullFromDrive(silentIfMissing=false){
+  if(!accessToken)return;
+  pullBtn.disabled=true;
+  setStatus("正在從 Drive 讀取當日紀錄…");
+  try{
+    const folderId=await ensureFolderId();
+    const fileName=`myfood-${dateInput.value}.json`;
+    const fileId=await findDayFileId(folderId, fileName);
+    if(!fileId){
+      if(!silentIfMissing)setStatus(`Drive 尚無 ${fileName}，可先寫完再按「同步到 Drive」`);
+      return;
+    }
+    const res=await driveFetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`);
+    const cloud=await res.json();
+    if(cloud.meals){
+      data=cloud.meals;
+      save();
+    }
+    if(typeof cloud.signature==="string"){
+      sig.value=cloud.signature;
+      localStorage.setItem("myfood-signature",sig.value);
+    }
+    for(const [id] of MEALS){
+      if(!data[id])data[id]={photos:[],note:"",comments:[]};
+      if(!Array.isArray(data[id].photos))data[id].photos=[];
+      if(!Array.isArray(data[id].comments))data[id].comments=[];
+    }
+    render();
+    setStatus(`已從 Drive 載入 ${fileName}（${stamp()}）`);
+  }catch(err){
+    setStatus(err.message || "讀取失敗");
+  }finally{
+    updateAuthUI();
+  }
+}
+
+pullBtn.addEventListener("click",()=>pullFromDrive(false));
+pushBtn.addEventListener("click",pushToDrive);
+
 const mealsEl=document.querySelector("#meals");
 mealsEl.addEventListener("change",async e=>{
   const s=e.target.closest(".meal");if(!s)return;const id=s.dataset.meal;
@@ -133,10 +338,11 @@ mealsEl.addEventListener("submit",e=>{
 const sig=document.querySelector("#signature");
 sig.value=localStorage.getItem("myfood-signature")||"";
 sig.addEventListener("input",()=>localStorage.setItem("myfood-signature",sig.value));
-dateInput.addEventListener("change",load);
+dateInput.addEventListener("change",()=>{load();if(accessToken)pullFromDrive(true);});
 document.querySelector("#prev").onclick=()=>shift(-1);
 document.querySelector("#next").onclick=()=>shift(1);
-function shift(n){const d=new Date(dateInput.value+"T12:00:00");d.setDate(d.getDate()+n);dateInput.value=d.toISOString().slice(0,10);load()}
+function shift(n){const d=new Date(dateInput.value+"T12:00:00");d.setDate(d.getDate()+n);dateInput.value=d.toISOString().slice(0,10);load();if(accessToken)pullFromDrive(true);}
+updateAuthUI();
 load();
 </script>
 </body>
