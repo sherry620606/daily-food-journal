@@ -67,7 +67,7 @@ h2{font-size:18px;margin:0}
   </header>
 
   <section class="syncbar" aria-label="Google Drive 同步列">
-    <div id="syncStatus" class="syncstatus">本機模式（localStorage）｜尚未登入 Google Drive</div>
+    <div id="syncStatus" class="syncstatus">本機模式（IndexedDB）｜尚未登入 Google Drive</div>
     <div class="syncactions">
       <button id="authBtn" class="btn primary" type="button">Google 登入</button>
       <button id="pullBtn" class="btn" type="button" disabled>從 Drive 讀取</button>
@@ -81,7 +81,7 @@ h2{font-size:18px;margin:0}
     <button id="next" type="button" aria-label="後一天">›</button>
   </div>
   <div id="meals"></div>
-  <div class="rolehint">Phase 2 測試版：照片會先讀取拍攝時間再自動壓縮（最長邊 1280px），同步至你的 Google Drive。</div>
+  <div class="rolehint">Phase 2：本機快取已升級為 IndexedDB（支援大容量照片），仍可隨時同步至 Google Drive。</div>
 </main>
 
 <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="放大檢視照片">
@@ -95,6 +95,10 @@ const DRIVE_FOLDER_NAME = "DAILY_FOOD_JOURNAL";
 const MAX_PHOTO_EDGE = 1280;
 const PHOTO_JPEG_QUALITY = 0.82;
 
+const DB_NAME = "daily-food-journal-db";
+const DB_VERSION = 1;
+const STORE_NAME = "days";
+
 const MEALS=[["breakfast","早餐","BREAKFAST"],["lunch","午餐","LUNCH"],["dinner","晚餐","DINNER"],["snacks","零食／飲料","SNACKS & DRINKS"]];
 const collapsed=new Set();
 const dateInput=document.querySelector("#date");
@@ -105,6 +109,7 @@ let data={};
 let accessToken="";
 let folderIdCache="";
 let tokenClient=null;
+let dbPromise=null;
 
 const authBtn=document.querySelector("#authBtn");
 const pullBtn=document.querySelector("#pullBtn");
@@ -123,6 +128,80 @@ function updateAuthUI(){
   authBtn.textContent=signedIn?"切換／登出":"Google 登入";
   pullBtn.disabled=!signedIn;
   pushBtn.disabled=!signedIn;
+}
+
+function openDB(){
+  if(dbPromise)return dbPromise;
+  dbPromise=new Promise((resolve,reject)=>{
+    const req=indexedDB.open(DB_NAME,DB_VERSION);
+    req.onupgradeneeded=()=>{
+      const db=req.result;
+      if(!db.objectStoreNames.contains(STORE_NAME)){
+        db.createObjectStore(STORE_NAME);
+      }
+    };
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>reject(req.error);
+  });
+  return dbPromise;
+}
+
+async function idbGet(k){
+  const db=await openDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(STORE_NAME,"readonly");
+    const req=tx.objectStore(STORE_NAME).get(k);
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>reject(req.error);
+  });
+}
+
+async function idbSet(k,val){
+  const db=await openDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(STORE_NAME,"readwrite");
+    const req=tx.objectStore(STORE_NAME).put(val,k);
+    req.onsuccess=()=>resolve();
+    req.onerror=()=>reject(req.error);
+  });
+}
+
+function normalizeData(obj){
+  const safe=(obj&&typeof obj==="object")?obj:{};
+  for(const [id] of MEALS){
+    if(!safe[id])safe[id]={photos:[],note:"",comments:[]};
+    if(!Array.isArray(safe[id].photos))safe[id].photos=[];
+    if(!Array.isArray(safe[id].comments))safe[id].comments=[];
+  }
+  return safe;
+}
+
+async function load(){
+  const k=key();
+  let stored=null;
+  try{
+    stored=await idbGet(k);
+  }catch{}
+  if(!stored){
+    try{
+      const legacy=localStorage.getItem(k);
+      if(legacy){
+        stored=JSON.parse(legacy);
+        await idbSet(k,stored);
+        localStorage.removeItem(k);
+      }
+    }catch{}
+  }
+  data=normalizeData(stored);
+  render();
+}
+
+async function save(){
+  try{
+    await idbSet(key(),data);
+  }catch{
+    setStatus("本機 IndexedDB 寫入失敗，請確認瀏覽器是否允許儲存空間或改用同步至 Drive");
+  }
 }
 
 function getAscii(view, offset, length){
@@ -186,30 +265,19 @@ function readExifDateTime(buffer){
 
 async function getPhotoTimeLabel(file){
   try{
-    if(file.type==="image/jpeg"||/\.jpe?g$/i.test(file.name||"")){
-      const slice=file.slice(0,131072);
-      const buf=await slice.arrayBuffer();
+    const buf=await file.arrayBuffer();
+    const view=new DataView(buf);
+    if(view.byteLength>=4&&view.getUint16(0,false)===0xFFD8){
       const dt=readExifDateTime(buf);
-      if(dt)return stamp(dt);
+      if(dt)return {label:stamp(dt),source:"EXIF"};
     }
   }catch{}
   if(file.lastModified){
     const dt=new Date(file.lastModified);
-    if(!isNaN(dt.getTime()))return stamp(dt);
+    if(!isNaN(dt.getTime()))return {label:stamp(dt),source:"檔案時間"};
   }
-  return stamp();
+  return {label:stamp(),source:"目前時間"};
 }
-
-function load(){
-  try{data=JSON.parse(localStorage.getItem(key()))||{}}catch{data={}}
-  for(const [id] of MEALS){
-    if(!data[id])data[id]={photos:[],note:"",comments:[]};
-    if(!Array.isArray(data[id].photos))data[id].photos=[];
-    if(!Array.isArray(data[id].comments))data[id].comments=[];
-  }
-  render();
-}
-function save(){try{localStorage.setItem(key(),JSON.stringify(data))}catch{alert("本機空間已滿，請刪除部分舊照片")}}
 
 function render(){
   document.querySelector("#meals").innerHTML=MEALS.map(([id,zh,en])=>{
@@ -290,7 +358,7 @@ authBtn.addEventListener("click",()=>{
     accessToken="";
     folderIdCache="";
     updateAuthUI();
-    setStatus("已登出 Drive（仍保留本機 localStorage）");
+    setStatus("已登出 Drive（仍保留本機 IndexedDB）");
     return;
   }
   if(!initTokenClient()){
@@ -399,17 +467,12 @@ async function pullFromDrive(silentIfMissing=false){
     const res=await driveFetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`);
     const cloud=await res.json();
     if(cloud.meals){
-      data=cloud.meals;
-      save();
+      data=normalizeData(cloud.meals);
+      await save();
     }
     if(typeof cloud.signature==="string"){
       sig.value=cloud.signature;
       localStorage.setItem("myfood-signature",sig.value);
-    }
-    for(const [id] of MEALS){
-      if(!data[id])data[id]={photos:[],note:"",comments:[]};
-      if(!Array.isArray(data[id].photos))data[id].photos=[];
-      if(!Array.isArray(data[id].comments))data[id].comments=[];
     }
     render();
     setStatus(`已從 Drive 載入 ${fileName}（${stamp()}）`);
@@ -440,14 +503,14 @@ mealsEl.addEventListener("change",async e=>{
       const src=await compressPhoto(f);
       data[id].photos.push({src,time:photoTime});
     }
-    save();render();
+    await save();render();
     setStatus(`已加入 ${files.length} 張照片（記得按「同步到 Drive」）`);
   }
 });
 mealsEl.addEventListener("input",e=>{
   if(e.target.matches("[data-note]")){data[e.target.closest(".meal").dataset.meal].note=e.target.value;save()}
 });
-mealsEl.addEventListener("click",e=>{
+mealsEl.addEventListener("click",async e=>{
   const s=e.target.closest(".meal");if(!s)return;const id=s.dataset.meal;
   const zoomImg=e.target.closest("img[data-zoom]");
   if(zoomImg){
@@ -456,24 +519,24 @@ mealsEl.addEventListener("click",e=>{
     return;
   }
   const b=e.target.closest("button");if(!b)return;
-  if(b.dataset.remove!==undefined){data[id].photos.splice(+b.dataset.remove,1);save();render()}
-  else if(b.dataset.like){const c=data[id].comments.find(x=>x.id===b.dataset.like);if(c){c.likes=(c.likes||0)+1;save();render()}}
+  if(b.dataset.remove!==undefined){data[id].photos.splice(+b.dataset.remove,1);await save();render()}
+  else if(b.dataset.like){const c=data[id].comments.find(x=>x.id===b.dataset.like);if(c){c.likes=(c.likes||0)+1;await save();render()}}
   else if(b.dataset.toggle){collapsed.has(b.dataset.toggle)?collapsed.delete(b.dataset.toggle):collapsed.add(b.dataset.toggle);render()}
-  else if(b.dataset.reply){const c=data[id].comments.find(x=>x.id===b.dataset.reply);const t=prompt(`回覆 ${c.role}：`);if(t&&t.trim()){c.replies=c.replies||[];c.replies.push({role:"ME",text:t.trim(),time:stamp()});collapsed.delete(c.id);save();render()}}
+  else if(b.dataset.reply){const c=data[id].comments.find(x=>x.id===b.dataset.reply);const t=prompt(`回覆 ${c.role}：`);if(t&&t.trim()){c.replies=c.replies||[];c.replies.push({role:"ME",text:t.trim(),time:stamp()});collapsed.delete(c.id);await save();render()}}
 });
-mealsEl.addEventListener("submit",e=>{
+mealsEl.addEventListener("submit",async e=>{
   if(!e.target.matches("[data-compose]"))return;e.preventDefault();
   const id=e.target.closest(".meal").dataset.meal;const t=e.target.elements.message.value.trim();if(!t)return;
   data[id].comments.push({id:String(Date.now()+Math.random()),role:"ME",text:t,time:stamp(),likes:0,replies:[]});
-  save();render();
+  await save();render();
 });
 const sig=document.querySelector("#signature");
 sig.value=localStorage.getItem("myfood-signature")||"";
 sig.addEventListener("input",()=>localStorage.setItem("myfood-signature",sig.value));
-dateInput.addEventListener("change",()=>{load();if(accessToken)pullFromDrive(true);});
+dateInput.addEventListener("change",async ()=>{await load();if(accessToken)pullFromDrive(true);});
 document.querySelector("#prev").onclick=()=>shift(-1);
 document.querySelector("#next").onclick=()=>shift(1);
-function shift(n){const d=new Date(dateInput.value+"T12:00:00");d.setDate(d.getDate()+n);dateInput.value=d.toISOString().slice(0,10);load();if(accessToken)pullFromDrive(true);}
+async function shift(n){const d=new Date(dateInput.value+"T12:00:00");d.setDate(d.getDate()+n);dateInput.value=d.toISOString().slice(0,10);await load();if(accessToken)pullFromDrive(true);}
 updateAuthUI();
 load();
 </script>
