@@ -11,7 +11,7 @@
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 button,input,textarea{font:inherit}button{cursor:pointer}
 .app{max-width:760px;margin:auto;padding:22px 18px 96px}
-header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;gap:12px}
+header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;gap:12px;flex-wrap:wrap}
 .brand{font-size:20px;font-weight:750;letter-spacing:.9px}
 .signature{display:block;margin-top:6px;width:min(100%,360px);padding:3px 0;background:transparent;border:0;border-bottom:1px solid transparent;color:var(--muted);font-size:13px;outline:none}
 .signature::placeholder{color:var(--muted);opacity:1}
@@ -22,9 +22,16 @@ header{display:flex;justify-content:space-between;align-items:flex-start;margin-
 .btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:12px;padding:6px 12px;font-size:12px;font-weight:650}
 .btn.primary{background:var(--accent);color:#17191d;border-color:transparent}
 .btn:disabled{opacity:.5;cursor:not-allowed}
-.datebar{display:flex;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:12px 14px;margin-bottom:20px}
-.datebar button{background:transparent;border:0;color:var(--accent);font-size:24px;padding:2px 10px}
+.datebar{display:flex;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:12px 14px;margin-bottom:20px;gap:8px}
+.datebar .navbtn{background:transparent;border:0;color:var(--accent);font-size:24px;padding:2px 10px;line-height:1}
+.datecenter{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;flex:1}
 .datebar input{background:transparent;color:var(--text);border:0;font-weight:650;font-size:16px;text-align:center}
+.weekday-badge{font-size:12px;font-weight:750;letter-spacing:1.2px;color:var(--accent);background:#20242a;border:1px solid var(--line);border-radius:8px;padding:3px 8px}
+.date-right{display:flex;align-items:center;gap:4px}
+.gallery-toggle{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:11px;border:1px solid var(--line);background:#22262c;color:var(--accent);transition:background .15s,color .15s}
+.gallery-toggle:hover{background:var(--panel2)}
+.gallery-toggle.active{background:var(--accent);color:#17191d;border-color:transparent}
+.gallery-toggle svg{width:17px;height:17px}
 h2{font-size:18px;margin:0}
 .meal{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:16px;margin:14px 0}
 .mealhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:10px}
@@ -50,10 +57,23 @@ h2{font-size:18px;margin:0}
 .composer input{min-width:0;flex:1;background:var(--panel2);border:1px solid var(--line);border-radius:22px;padding:10px 14px;color:var(--text)}
 .composer button{border:0;border-radius:22px;background:var(--accent);color:#17191d;padding:9px 16px;font-weight:700}
 .empty,.rolehint{color:var(--muted);font-size:12px;margin-top:8px}
+
+/* 照片牆模式 */
+.gallery-day{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:16px;margin:14px 0}
+.gallery-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.gallery-date{font-size:17px;font-weight:750;letter-spacing:.6px;display:flex;align-items:center;gap:8px}
+.gallery-strip{display:flex;gap:10px;overflow-x:auto;padding-bottom:8px;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;scrollbar-color:var(--accent) #1c1f24;scrollbar-width:thin}
+.gallery-strip::-webkit-scrollbar{height:7px}
+.gallery-strip::-webkit-scrollbar-thumb{background:#525864;border-radius:999px}
+.gallery-strip::-webkit-scrollbar-track{background:#1c1f24;border-radius:999px}
+.gallery-item{position:relative;flex:0 0 190px;aspect-ratio:1;border-radius:14px;overflow:hidden;background:#1f2329;scroll-snap-align:start}
+.gallery-item img{width:100%;height:100%;object-fit:cover;display:block;cursor:zoom-in}
+.gallery-tag{position:absolute;bottom:7px;left:7px;background:#000b;color:#fff;border-radius:7px;padding:2px 7px;font-size:11px}
+
 .lightbox{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center;padding:20px;z-index:50}
 .lightbox.open{display:flex}
 .lightbox img{max-width:100%;max-height:90vh;border-radius:16px;box-shadow:0 12px 40px #000}
-@media(min-width:650px){.app{padding-top:32px}.meal{padding:20px}.photos{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:650px){.app{padding-top:32px}.meal{padding:20px}.photos{grid-template-columns:repeat(2,minmax(0,1fr))}.gallery-item{flex:0 0 220px}}
 </style>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -76,13 +96,28 @@ h2{font-size:18px;margin:0}
     </div>
   </section>
 
-  <div class="datebar">
-    <button id="prev" type="button" aria-label="前一天">‹</button>
-    <input id="date" type="date">
-    <button id="next" type="button" aria-label="後一天">›</button>
+  <div id="datebar" class="datebar">
+    <button id="prev" class="navbtn" type="button" aria-label="前一天">‹</button>
+    <div class="datecenter">
+      <input id="date" type="date">
+      <span id="weekdayBadge" class="weekday-badge">TUE</span>
+    </div>
+    <div class="date-right">
+      <button id="next" class="navbtn" type="button" aria-label="後一天">›</button>
+      <button id="toggleGalleryBtn" class="gallery-toggle" type="button" title="切換照片牆" aria-label="切換照片牆" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+          <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+          <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+          <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+        </svg>
+      </button>
+    </div>
   </div>
+
   <div id="meals"></div>
-  <div class="rolehint">Phase 2：點照片左下角時間可手動修改 HH:mm；本機使用 IndexedDB，可隨時同步至 Google Drive。</div>
+  <div id="gallery" style="display:none"></div>
+  <div class="rolehint">點照片左下角時間可手動修改 HH:mm；點日期列右側方格可切換橫向滑動照片牆。</div>
 </main>
 
 <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="放大檢視照片">
@@ -100,13 +135,16 @@ const DB_NAME = "daily-food-journal-db";
 const DB_VERSION = 1;
 const STORE_NAME = "days";
 
+const WEEKDAYS = ["SUN","MON","TUE","WED","THU","FRI","SAT"];
 const MEALS=[["breakfast","早餐","BREAKFAST"],["lunch","午餐","LUNCH"],["dinner","晚餐","DINNER"],["snacks","零食／飲料","SNACKS & DRINKS"]];
 const collapsed=new Set();
 const dateInput=document.querySelector("#date");
+const weekdayBadge=document.querySelector("#weekdayBadge");
 const now=new Date();now.setMinutes(now.getMinutes()-now.getTimezoneOffset());
 dateInput.value=now.toISOString().slice(0,10);
 const key=()=>"myfood-v1-"+dateInput.value;
 let data={};
+let viewMode="journal";
 let accessToken="";
 let folderIdCache="";
 let tokenClient=null;
@@ -116,12 +154,28 @@ const authBtn=document.querySelector("#authBtn");
 const pullBtn=document.querySelector("#pullBtn");
 const pushBtn=document.querySelector("#pushBtn");
 const syncStatus=document.querySelector("#syncStatus");
+const toggleGalleryBtn=document.querySelector("#toggleGalleryBtn");
+const mealsEl=document.querySelector("#meals");
+const galleryEl=document.querySelector("#gallery");
 const lightbox=document.querySelector("#lightbox");
 const lightboxImg=document.querySelector("#lightboxImg");
 
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const stamp=(d=new Date())=>d.toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit",hour12:false});
 const camIcon=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
+
+function getWeekdayEN(dateStr){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(dateStr))return "";
+  const d=new Date(dateStr+"T12:00:00");
+  return isNaN(d.getTime())?"":WEEKDAYS[d.getDay()];
+}
+function formatSlashDateWithWeek(dateStr){
+  const wk=getWeekdayEN(dateStr);
+  return `${dateStr.replaceAll("-","/")} ${wk}`.trim();
+}
+function updateWeekdayBadge(){
+  weekdayBadge.textContent=getWeekdayEN(dateInput.value)||"";
+}
 
 function setStatus(msg){syncStatus.textContent=msg}
 function updateAuthUI(){
@@ -167,6 +221,28 @@ async function idbSet(k,val){
   });
 }
 
+async function idbGetAllDays(){
+  const db=await openDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(STORE_NAME,"readonly");
+    const store=tx.objectStore(STORE_NAME);
+    const results=[];
+    const req=store.openCursor();
+    req.onsuccess=()=>{
+      const cur=req.result;
+      if(cur){
+        if(String(cur.key).startsWith("myfood-v1-")){
+          results.push({date:String(cur.key).replace("myfood-v1-",""),meals:cur.value});
+        }
+        cur.continue();
+      }else{
+        resolve(results);
+      }
+    };
+    req.onerror=()=>reject(req.error);
+  });
+}
+
 function cleanPhotoTime(t){
   if(typeof t==="string"&&t.trim()&&t.trim()!=="[object Object]")return t.trim();
   if(t&&typeof t==="object"&&typeof t.label==="string")return t.label;
@@ -185,11 +261,10 @@ function normalizeData(obj){
 }
 
 async function load(){
+  updateWeekdayBadge();
   const k=key();
   let stored=null;
-  try{
-    stored=await idbGet(k);
-  }catch{}
+  try{stored=await idbGet(k)}catch{}
   if(!stored){
     try{
       const legacy=localStorage.getItem(k);
@@ -205,11 +280,7 @@ async function load(){
 }
 
 async function save(){
-  try{
-    await idbSet(key(),data);
-  }catch{
-    setStatus("本機 IndexedDB 寫入失敗，請確認瀏覽器是否允許儲存空間");
-  }
+  try{await idbSet(key(),data)}catch{setStatus("本機 IndexedDB 寫入失敗")}
 }
 
 function getAscii(view, offset, length){
@@ -288,7 +359,7 @@ async function getPhotoTimeLabel(file){
 }
 
 function render(){
-  document.querySelector("#meals").innerHTML=MEALS.map(([id,zh,en])=>{
+  mealsEl.innerHTML=MEALS.map(([id,zh,en])=>{
     const m=data[id];
     const photosBlock=m.photos.length
       ? `<div class="photos">${m.photos.map((p,i)=>{
@@ -306,7 +377,79 @@ function render(){
     }).join(""):`<div class="empty">還沒有留言，來分享第一句吧。</div>`;
     return `<section class="meal" data-meal="${id}"><div class="mealhead"><h2>${zh} <span style="color:var(--muted);font-size:11px">${en}</span></h2><div class="mealtools">${countText}<label class="addicon" title="新增照片" aria-label="新增${zh}照片">${camIcon}<input type="file" accept="image/*" multiple hidden data-upload></label></div></div>${photosBlock}<textarea class="note" data-note placeholder="寫下這餐吃了什麼……">${esc(m.note||"")}</textarea><div class="comments"><div class="commenttitle">Comments</div>${comments}<form class="composer" data-compose><input name="message" placeholder="新增留言……" maxlength="500" required><button type="submit">發佈</button></form></div></section>`;
   }).join("");
+  if(viewMode==="gallery")renderGallery();
 }
+
+async function renderGallery(){
+  const dayMap=new Map();
+  try{
+    const allDays=await idbGetAllDays();
+    for(const item of allDays){
+      if(/^\d{4}-\d{2}-\d{2}$/.test(item.date)){
+        dayMap.set(item.date,normalizeData(item.meals));
+      }
+    }
+  }catch{}
+  dayMap.set(dateInput.value,normalizeData(data));
+
+  const dates=[...dayMap.keys()].sort((a,b)=>b.localeCompare(a));
+  const cards=[];
+  for(const d of dates){
+    const mealsObj=dayMap.get(d);
+    const items=[];
+    for(const [id,zh] of MEALS){
+      const ps=mealsObj?.[id]?.photos||[];
+      ps.forEach((p,idx)=>{
+        if(p?.src)items.push({src:p.src,time:cleanPhotoTime(p.time),mealZh:zh,mealId:id,idx,date:d});
+      });
+    }
+    if(!items.length)continue;
+    cards.push(`
+      <section class="gallery-day">
+        <div class="gallery-head">
+          <div class="gallery-date">
+            <span>${esc(formatSlashDateWithWeek(d))}</span>
+          </div>
+          <span class="count">${items.length} 張</span>
+        </div>
+        <div class="gallery-strip">
+          ${items.map(it=>`
+            <div class="gallery-item">
+              <img src="${it.src}" alt="${esc(it.date)} ${esc(it.mealZh)}" data-gallery-zoom="1">
+              <span class="gallery-tag">${esc(it.mealZh)}${it.time?` · ${esc(it.time)}`:""}</span>
+            </div>
+          `).join("")}
+        </div>
+      </section>
+    `);
+  }
+  galleryEl.innerHTML=cards.length
+    ? cards.join("")
+    : `<div class="gallery-day"><div class="empty">目前還沒有已儲存的照片，切回日記上傳照片後就會出現在這裡。</div></div>`;
+}
+
+function setViewMode(mode){
+  viewMode=mode;
+  const isGallery=mode==="gallery";
+  toggleGalleryBtn.classList.toggle("active",isGallery);
+  toggleGalleryBtn.setAttribute("aria-pressed",String(isGallery));
+  toggleGalleryBtn.title=isGallery?"返回日記":"切換照片牆";
+  toggleGalleryBtn.setAttribute("aria-label",isGallery?"返回日記":"切換照片牆");
+  mealsEl.style.display=isGallery?"none":"block";
+  galleryEl.style.display=isGallery?"block":"none";
+  if(isGallery)renderGallery();
+}
+
+toggleGalleryBtn.addEventListener("click",()=>{
+  setViewMode(viewMode==="gallery"?"journal":"gallery");
+});
+
+galleryEl.addEventListener("click",e=>{
+  const img=e.target.closest("img[data-gallery-zoom]");
+  if(!img)return;
+  lightboxImg.src=img.src;
+  lightbox.classList.add("open");
+});
 
 async function compressPhoto(file){
   const dataUrl=await new Promise((res,rej)=>{
@@ -455,7 +598,7 @@ async function pushToDrive(){
         body
       });
     }
-    setStatus(`已同步 ${fileName} 至 Drive（${stamp()}）`);
+    setStatus(`已同步 ${fileName}（${getWeekdayEN(dateInput.value)}）至 Drive（${stamp()}）`);
   }catch(err){
     setStatus(err.message || "同步失敗");
   }finally{
@@ -486,7 +629,7 @@ async function pullFromDrive(silentIfMissing=false){
       localStorage.setItem("myfood-signature",sig.value);
     }
     render();
-    setStatus(`已從 Drive 載入 ${fileName}（${stamp()}）`);
+    setStatus(`已從 Drive 載入 ${fileName}（${getWeekdayEN(dateInput.value)} · ${stamp()}）`);
   }catch(err){
     setStatus(err.message || "讀取失敗");
   }finally{
@@ -502,7 +645,6 @@ lightbox.addEventListener("click",()=>{
   lightboxImg.removeAttribute("src");
 });
 
-const mealsEl=document.querySelector("#meals");
 mealsEl.addEventListener("change",async e=>{
   const s=e.target.closest(".meal");if(!s)return;const id=s.dataset.meal;
   if(e.target.matches("[data-upload]")){
@@ -562,10 +704,10 @@ mealsEl.addEventListener("submit",async e=>{
 const sig=document.querySelector("#signature");
 sig.value=localStorage.getItem("myfood-signature")||"";
 sig.addEventListener("input",()=>localStorage.setItem("myfood-signature",sig.value));
-dateInput.addEventListener("change",async ()=>{await load();if(accessToken)pullFromDrive(true);});
+dateInput.addEventListener("change",async ()=>{updateWeekdayBadge();await load();if(accessToken)pullFromDrive(true);});
 document.querySelector("#prev").onclick=()=>shift(-1);
 document.querySelector("#next").onclick=()=>shift(1);
-async function shift(n){const d=new Date(dateInput.value+"T12:00:00");d.setDate(d.getDate()+n);dateInput.value=d.toISOString().slice(0,10);await load();if(accessToken)pullFromDrive(true);}
+async function shift(n){const d=new Date(dateInput.value+"T12:00:00");d.setDate(d.getDate()+n);dateInput.value=d.toISOString().slice(0,10);updateWeekdayBadge();await load();if(accessToken)pullFromDrive(true);}
 updateAuthUI();
 load();
 </script>
