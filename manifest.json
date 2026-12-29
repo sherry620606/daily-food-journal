@@ -1,0 +1,15 @@
+{
+  "name": "DAILY FOOD JOURNAL",
+  "short_name": "Food Journal",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#1b3658",
+  "theme_color": "#1b3658",
+  "icons": [
+    {
+      "src": "./icon-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}
